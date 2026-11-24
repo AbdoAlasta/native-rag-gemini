@@ -92,8 +92,8 @@ class ModelUnavailable(Exception):
 _RETRY_CODES = {429, 500, 502, 503, 504}
 
 
-def generate(prompt, system=None):
-    """One answer from Gemini. Retries 429 / 5xx / connection errors with a short back-off (a timeout is not retried:
+def generate(prompt, system=None, temperature=None):
+    """One answer from Gemini (temperature None = the usual 0.2). Retries 429 / 5xx / connection errors with a short back-off (a timeout is not retried:
     the caller is already waiting). Raises ModelUnavailable when no answer can be had."""
     global _client
     if _client is None:
@@ -104,7 +104,8 @@ def generate(prompt, system=None):
             resp = _client.models.generate_content(
                 model=config.GEMINI_MODEL,
                 contents=prompt,
-                config=types.GenerateContentConfig(system_instruction=system or SYSTEM, temperature=0.2),
+                config=types.GenerateContentConfig(system_instruction=system or SYSTEM,
+                                                   temperature=0.2 if temperature is None else temperature),
             )
             break
         except Exception as e:  # noqa: BLE001 - decide below whether it is worth retrying

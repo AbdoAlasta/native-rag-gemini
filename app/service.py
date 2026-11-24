@@ -54,6 +54,26 @@ def drop_near_duplicates(rows, threshold=0.8):
     return kept
 
 
+def vary_passages(rows, k, rng=random):
+    """For "fresh" requests: k passages drawn at random from the candidate pool, taking the documents in turn (in a
+    random order), so one document cannot fill the set while it still has others beside it, and a course
+    with one document or few chunks still gets what there is."""
+    by_doc = {}
+    for row in rows:
+        by_doc.setdefault(row[1], []).append(row)
+    groups = list(by_doc.values())
+    for g in groups:
+        rng.shuffle(g)
+    rng.shuffle(groups)
+    picked = []
+    while len(picked) < k and groups:
+        for g in groups:
+            if g and len(picked) < k:
+                picked.append(g.pop())
+        groups = [g for g in groups if g]
+    return picked
+
+
 def index_document(course_id, source, pages, doc_id=None):
     t0 = time.time()
     chash = content_hash(pages)
@@ -79,12 +99,14 @@ def index_document(course_id, source, pages, doc_id=None):
     }
 
 
-def answer(course_id, question, history=None, instructions="", summary="", style=""):
+def answer(course_id, question, history=None, instructions="", summary="", style="", fresh=False):
     """history = [(earlier_question, earlier_answer)], oldest first, and summary = the older part of the chat in short:
     when given, one small extra model call rewrites a follow-up ("explain more") so it stands alone before searching
     (it only sees the summary and the last config.REWRITE_TURNS exchanges). instructions (answer format, tone...) go
     to the answer model only, never into the search. style (hint mode...) goes to the answer model too but, unlike
-    instructions, keeps the relevance cut-off, because it comes with real questions. result['rewritten'] is the searched question when it differs."""
+    instructions, keeps the relevance cut-off, because it comes with real questions. fresh (quiz, flashcards, summary...)
+    draws a varied set of passages from a larger pool and answers at config.FRESH_TEMPERATURE, so repeated requests
+    give different items. result['rewritten'] is the searched question when it differs."""
     t0 = time.time()
     history = history or []
     summary = (summary or "").strip()
@@ -101,7 +123,8 @@ def answer(course_id, question, history=None, instructions="", summary="", style
     except Exception as e:  # noqa: BLE001 - reported to the caller as "try again", details in the log
         log.exception("could not embed the question")
         raise llm.ModelUnavailable("Gemini embedding failed") from e
-    rows = db.search(course_id, qvec, config.TOP_K * 2)  # extra candidates: some are dropped below
+    # extra candidates: some are dropped below; a fresh request samples from a wider pool
+    rows = db.search(course_id, qvec, config.TOP_K * (5 if fresh else 2))
     if not rows:
         return {"answer": "No course materials are indexed for this course yet.", "references": [],
                 "rewritten": rewritten, "seconds": round(time.time() - t0, 2)}
@@ -110,7 +133,7 @@ def answer(course_id, question, history=None, instructions="", summary="", style
     # wording scores low on purpose: the cut-off is only for questions.
     if config.MIN_SCORE > 0 and not instructions.strip():
         rows = [r for r in rows if r[4] >= config.MIN_SCORE]
-    rows = rows[:config.TOP_K]
+    rows = vary_passages(rows, config.TOP_K) if fresh else rows[:config.TOP_K]
     if not rows and not history and not summary:  # nothing relevant: answer without spending a model call
         return {"answer": not_found_message(question), "references": [], "rewritten": rewritten,
                 "seconds": round(time.time() - t0, 2)}
@@ -126,6 +149,7 @@ def answer(course_id, question, history=None, instructions="", summary="", style
         prompt += f"\n\nInstructions for the answer: {instructions.strip()}"
     if (style or "").strip():
         prompt += f"\n\nAnswer style: {style.strip()}"
+    extra = {"temperature": config.FRESH_TEMPERATURE} if fresh else {}  # normal answers: the exact call as before
     if history or summary:
         # The conversation is given too, so questions about it ("what did I ask before?") can be answered.
         earlier = f"{llm.SUMMARY_LABEL}\n{summary}\n\n" if summary else ""
@@ -135,9 +159,9 @@ def answer(course_id, question, history=None, instructions="", summary="", style
                      else "Earlier conversation with this student (oldest first)")
             earlier += f"{label}:\n\n{turns}\n\n"
         prompt = earlier + prompt
-        text = llm.generate(prompt, system=llm.SYSTEM + llm.CONVERSATION_RULE)
+        text = llm.generate(prompt, system=llm.SYSTEM + llm.CONVERSATION_RULE, **extra)
     else:
-        text = llm.generate(prompt)
+        text = llm.generate(prompt, **extra)
     # [1], and the grouped form models also write: [1, 2] / [1,2,4]
     cited = {int(n) for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", text) for n in re.findall(r"\d+", group)}
     refs = [

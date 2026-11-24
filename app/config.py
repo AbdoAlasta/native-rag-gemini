@@ -20,6 +20,8 @@ TOP_K = int(os.getenv("TOP_K", "8"))
 # gemini-embedding-2 at 768 dims: course questions score 0.67-0.80, unrelated ones 0.54-0.58. Re-measure if the
 # embedding model or dimension changes.
 MIN_SCORE = float(os.getenv("MIN_SCORE", "0.60"))
+# Answer-model temperature for "fresh" requests (study actions that should vary); normal answers stay at 0.2.
+FRESH_TEMPERATURE = float(os.getenv("FRESH_TEMPERATURE", "0.8"))
 PRELOAD_EMBEDDING = os.getenv("PRELOAD_EMBEDDING", "1") == "1"
 LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "45"))  # seconds per answer-model request
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))  # extra tries after a 429 / 5xx / connection error

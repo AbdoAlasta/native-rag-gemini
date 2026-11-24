@@ -60,6 +60,8 @@ class AskRequest(BaseModel):
     summary: str = Field(default="", max_length=2 * config.SUMMARY_MAX_CHARS)  # older part of the chat, from /summarize
     # How to answer (hint mode, tone): sent to the model, not searched, and unlike instructions it keeps the cut-off.
     style: str = Field(default="", max_length=2000)
+    # Study actions (quiz, flashcards, summary...): a varied set of passages and a livelier model, so items differ.
+    fresh: bool = False
 
 
 class SummarizeRequest(BaseModel):
@@ -111,7 +113,7 @@ def query(req: AskRequest):
     history = [(t.question, t.answer) for t in req.history]
     try:
         return service.answer(req.course_id, req.question, history, req.instructions, req.summary,
-                              style=req.style)
+                              style=req.style, fresh=req.fresh)
     except llm.ModelUnavailable as e:
         raise HTTPException(503, f"{e}. Please try again in a moment.")
 
