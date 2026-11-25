@@ -159,7 +159,9 @@ def answer(course_id, question, history=None, instructions="", summary="", style
                      else "Earlier conversation with this student (oldest first)")
             earlier += f"{label}:\n\n{turns}\n\n"
         prompt = earlier + prompt
-        text = llm.generate(prompt, system=llm.SYSTEM + llm.CONVERSATION_RULE, **extra)
+        # An answer style (hint mode) gets no walk-through rule: "Part 1 of 2 ... Next: ..." would give the answer away.
+        rule = llm.STYLED_CONVERSATION_RULE if (style or "").strip() else llm.CONVERSATION_RULE
+        text = llm.generate(prompt, system=llm.SYSTEM + rule, **extra)
     else:
         text = llm.generate(prompt, **extra)
     # [1], and the grouped form models also write: [1, 2] / [1,2,4]
